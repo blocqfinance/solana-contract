@@ -3,7 +3,7 @@ use anchor_spl::{
 	associated_token, associated_token::AssociatedToken,
 	token::{self, Mint, TokenAccount, Token, TransferChecked}
 };
-
+pub const USDC_MINT: Pubkey = pubkey!("AN9roykAcQMHj7kDtdvWRvMUGNYaRmy8kz5SeX2bTuMt");
 declare_id!("5H5Az3WbtrW52ZJdjvsgY1Gnzaorvsp1AFpf4oMz3W1S");
 
 #[program]
@@ -60,7 +60,6 @@ pub mod letter_of_credit {
 		Ok(())
 	}
 	// fund lc account
-	// in production, program should compare provided mint to ensure it matches USDC. This is to prevent fake tokens spoofing. Left as so for dev
 	pub fn fund(ctx: Context<FundLC>)-> Result<()>{
 		let lc = &mut ctx.accounts.letter_credit;
 		let buyer = &ctx.accounts.buyer;
@@ -94,6 +93,8 @@ pub mod letter_of_credit {
 		let seller_token_account = &mut ctx.accounts.seller_token_account;
 		let lc_token_account = &mut ctx.accounts.lc_token_account;
 		let mint = &ctx.accounts.mint;
+		let seller = &ctx.accounts.seller;
+		require_keys_eq!(lc.seller.key(), seller.key(), LCError::UnauthorizedRelease);
 
 		require!(lc.seller != Pubkey::default(), LCError::SellerNotRegistered);
 		require_keys_eq!(global_state.admin , sender.key(), LCError::UnauthorizedRelease);
@@ -226,6 +227,7 @@ pub struct FundLC<'info>{
 	#[account(init_if_needed, payer = buyer, associated_token::mint = mint, associated_token::authority = letter_credit)]	
 	pub lc_token_account : Account<'info, TokenAccount>,
 	pub associated_token_program: Program<'info, AssociatedToken>,
+	#[account(constraint = mint.key() == USDC_MINT @ LCError::InvalidMint)]
 	pub mint: Account<'info, Mint>,
 	pub token_program: Program<'info, Token>,
 	pub system_program: Program<'info, System>,
@@ -238,7 +240,7 @@ pub struct Release<'info> {
     pub admin: Signer<'info>,
     #[account(
         seeds = [b"global_state"],
-        bump = global_state.bump,
+	bump=global_state.bump
     )]
     pub global_state: Account<'info, GlobalState>,
     #[account(
@@ -255,11 +257,15 @@ pub struct Release<'info> {
     )]
     pub lc_token_account: Account<'info, TokenAccount>,
     #[account(
-	mut,
+	init_if_needed,
+	payer = admin,
         associated_token::mint = mint,
-        associated_token::authority = letter_credit.seller
+        associated_token::authority = seller
     )]
     pub seller_token_account: Account<'info, TokenAccount>,
+    /// CHECK:    
+    pub seller: UncheckedAccount<'info>,
+    #[account(constraint = mint.key() == USDC_MINT @ LCError::InvalidMint)]
     pub mint: Account<'info, Mint>,
     pub token_program: Program<'info, Token>,
     pub associated_token_program: Program<'info, AssociatedToken>,
@@ -294,6 +300,7 @@ pub struct Refund<'info> {
         associated_token::authority = letter_credit.buyer
     )]
     pub buyer_token_account: Account<'info, TokenAccount>,
+    #[account(constraint = mint.key() == USDC_MINT @ LCError::InvalidMint)]
     pub mint: Account<'info, Mint>,
     pub token_program: Program<'info, Token>,
     pub associated_token_program: Program<'info, AssociatedToken>,
@@ -345,4 +352,6 @@ pub enum LCError {
     	DealinePassed,
 	#[msg("Requirements for refund not met")]
 	UnauthorizedRefund,
+	#[msg("Mint address is invalid")]
+	InvalidMint,
 }
